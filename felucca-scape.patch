@@ -1,0 +1,341 @@
+diff -ruN a/firmware/src/params.c b/firmware/src/params.c
+--- a/firmware/src/params.c	2026-12-15 17:47:03.003822910 +0000
++++ b/firmware/src/params.c	2026-12-15 17:47:03.012474343 +0000
+@@ -47,7 +47,9 @@
+ static const char *const N_ALLOC[] = {"ROT", "REUSE"};
+ static const char *const N_ORDER[] = {"NOTE", "PLAY"};
+ static const char *const N_CLOCK[] = {"INT", "USB", "TRS"};
+-static const char *const N_MIDI_INPUT[] = {"USB", "TRS"};
++static const char *const N_MIDI_INPUT[] __attribute__((unused)) = {"USB", "TRS"};   /* (G_MIDI is SCAPE's LOOP now) */
++static const char *const N_SCLEN[] = {"1BAR", "2BAR", "4BAR", "8BAR"};     /* SCAPE: bars per chord (G_SYNC) */
++static const char *const N_SC7[] = {"MIX", "OFF", "ON"};                    /* SCAPE: 7ths (G_DRREV) */
+ /* MIDI IN (seq.c midi_base): 1..4 -> parts, 5..16 ignored / all -> selected / (1.2, append-only) 5..8, 9..12, 13..16 -> parts
+  * / (1.5.5, #202) TRACK: each track its own channel (song.mch, MENU > MIDI > T1..T4 CHANNEL) */
+ static const char *const N_ROUTE[] = {"CH1-4", "SEL", "CH5-8", "CH9-12", "CH13-16", "TRACK"};
+@@ -211,8 +213,8 @@
+     /* G_MIDI, G_SYNC, G_INFO: the old SYSTEM page's (gone in 1.2), on no page: MIDI's value was never read (its card
+      * showed the USB state), SYNC was a placeholder, CPU a reading; the USB state and the CPU load are MENU > SYSTEM >
+      * INFO's now (ui_menu.c). Kept: the ids and G_COUNT are fixed by the formats and the protocol */
+-    [G_MIDI] = PE("MIDI", N_MIDI_INPUT, 0),
+-    [G_SYNC] = PE("SYNC", N_DASH, 0),
++    [G_MIDI] = PE("LOOP", N_ONOFF, 0),            /* SCAPE (scape.c): LOOP; the old MIDI was never read */
++    [G_SYNC] = PE("LEN", N_SCLEN, 2),             /* SCAPE: LEN (the old SYNC was a placeholder); stored 0 = 1BAR */
+     /* MIDI IN's routing, edited on MENU > MIDI > MIDI IN (1.2: menu_items.c MI_MIDIIN; up to 1.1.5 GLO > SYSTEM ROUT),
+      * stored with the project as before. (was "--": stored 0 = CH1-4, as MIDI IN always was) */
+     [G_ROUTE] = PE("ROUT", N_ROUTE, 0),
+@@ -230,8 +232,8 @@
+     /* inert: they set the GM drum part (level, reverb send), which is gone (drums are the DRUM engine
+      * on any part). On no page; kept so the ids and G_COUNT, which the project format and the
+      * editor protocol depend on, do not move */
+-    [G_DRLVL] = PD("-", F_INT, 0, 0, 0),
+-    [G_DRREV] = PD("-", F_INT, 0, 0, 0),
++    [G_DRLVL] = PD("SEED", F_INT, 0, 127, 0),     /* SCAPE: SEED (was inert) */
++    [G_DRREV] = PE("7TH", N_SC7, 0),              /* SCAPE: 7TH (was inert) */
+ };
+ 
+ static const param_desc_t *track_desc(const track_t *t, uint32_t id)
+@@ -446,7 +448,7 @@
+ enum { SC_TRACK, SC_GLOBAL, SC_ENGINE, SC_STEP, SC_TRK };   /* SC_TRK: the TRACKS page (ui_input.c tracks_edit) */
+ enum { GR_NONE, GR_ADSR, GR_LFO, GR_STEPS, GR_ARP, GR_SCALE, GR_FX, GR_ROLL, GR_BROWSE, GR_SLOTS, GR_USER, GR_TRK,
+        GR_SLCR, GR_MOD, GR_PATS, GR_SONG, GR_TOOLS, GR_CHORD, GR_SLICES, GR_EVENTS,
+-       GR_FMOP, GR_FMOP2, GR_FMENV, GR_INS };   /* (GR_STEPS: SEQ TOOLS' knobs; GR_FMOP..: FM6's operator pages, ui_fm6op.c) */
++       GR_FMOP, GR_FMOP2, GR_FMENV, GR_INS, GR_SCAPE, GR_SCAPEK };   /* (GR_STEPS: SEQ TOOLS' knobs; GR_FMOP..: FM6's operator pages, ui_fm6op.c) */
+ 
+ typedef struct {
+     const char *title;
+@@ -471,6 +473,8 @@
+     {"CHORUS", FAM_FX, SC_GLOBAL, GR_NONE, {G_CRATE, G_CDEPTH, 0xFF, 0xFF}},
+     {"SCL", FAM_SCL, SC_TRACK, GR_SCALE, {P_ROOT, P_SCALE, P_QUANT, P_TRANS}},
+     {"CHORD", FAM_SCL, SC_TRACK, GR_CHORD, {P_CHRD, P_VOIC, 0xFF, 0xFF}},   /* SCL again: the chord keys (chord.c) */
++    {"SCAPE", FAM_SCL, SC_GLOBAL, GR_SCAPE, {G_MIDI, G_SYNC, G_DRLVL, G_DRREV}},    /* the chord loop and the bass neck (scape.c) */
++    {"SCAPE 2", FAM_SCL, SC_GLOBAL, GR_SCAPEK, {G_MIDI, G_SYNC, G_DRLVL, G_DRREV}}, /* the same loop, the 27 keys */
+     {"EDIT 1", FAM_EDIT, SC_ENGINE, GR_NONE, {P_E0, P_E1, P_E2, P_E3}},
+     {"EDIT 2", FAM_EDIT, SC_ENGINE, GR_NONE, {P_E4, P_E5, P_E6, P_E7}},
+     {"FILTER", FAM_EDIT, SC_TRACK, GR_NONE, {P_FTYPE, P_E4, P_E5, P_E7}},   /* ANALOG only (1.5, #104): TYPE CUT RES KTR */
+diff -ruN a/firmware/src/scape.c b/firmware/src/scape.c
+--- a/firmware/src/scape.c	1970-01-01 00:00:00.000000000 +0000
++++ b/firmware/src/scape.c	2026-12-15 17:47:03.013114401 +0000
+@@ -0,0 +1,140 @@
++/* SPDX-License-Identifier: GPL-3.0-only */
++/* SCAPE: a slow, self-playing chord loop for pads and drones, and what fits over it.
++ *
++ * SCL > SCAPE page: LOOP on/off, LEN (bars per chord), SEED (a different progression), 7TH (MIX, OFF, ON).
++ * While LOOP is on, a progression of 4..8 in-key chords (the scale and ROOT of the track that was selected when
++ * LOOP went on) plays on that track, one chord every LEN bars at the song's BPM, playing or not. The chord is a bass
++ * root with the chord above it (chord.c chord_tones: the same in-scale chords as CHRD DIA3 / DIA7); the old one lets
++ * go as the new one starts, so the track's REL decides how they overlap. Use a POLY pad sound with a slow ATK and a
++ * long REL. The pages SCAPE (bass neck) and SCAPE 2 (the 27 keys) show which notes fit the chord sounding now:
++ * the root ACCENT, the chord tones THEME, the other notes of the scale MID.
++ *
++ * Its four values live in globals that were inert (and stored as 0): G_MIDI = LOOP, G_SYNC = LEN, G_DRLVL = SEED,
++ * G_DRREV = 7TH (params.c), so the project format and the protocol keep their size. Included by seq.c before
++ * events_block (scape_block runs there, in the audio ISR: no loops over more than 12 notes, no waiting). The
++ * state is outside track_t. Drawn by ui_scape.c. */
++
++#define SCP_MAXLEN 8u
++#define SCP_NOTES (CHORD_MAX + 1u)                    /* the bass root and the chord above it */
++
++/* which degree tends to follow which: the quiet ones (I, III, IV, V, VI; the ii and the vii only if asked for) */
++static const uint8_t SCP_NEXT[7][5] = {
++    {3, 5, 4, 2, 3}, {4, 3, 0, 5, 3}, {5, 3, 0, 5, 3}, {0, 4, 5, 2, 0}, {0, 5, 3, 0, 5}, {3, 4, 0, 2, 3}, {0, 3, 5, 0, 3},
++};
++
++static struct {
++    uint8_t on, trk, pos, len, n, gen, c;             /* looping, its track, the chord, how many, notes sounding, changes, scale size */
++    uint8_t deg[SCP_MAXLEN], sev[SCP_MAXLEN];         /* each chord's scale degree, its own pick of 7TH */
++    uint8_t note[SCP_NOTES], root;                    /* the sounding notes, the chord's root (0..11) */
++    uint16_t mask, seed;                              /* its tones above the root (bit i: i semitones), the SEED it was made from */
++    uint32_t elapsed, rng;                            /* samples into the chord */
++} scp;
++
++static uint32_t scp_rand(void)
++{
++    uint32_t x = scp.rng ? scp.rng : 0x9E3779B9u;
++    x ^= x << 13;
++    x ^= x >> 17;
++    x ^= x << 5;
++    scp.rng = x;
++    return x;
++}
++
++/* the scale of track t as its semitones above ROOT, ascending -> their number (CHR: the major scale, as chord.c) */
++static uint32_t scp_scale(const track_t *t, uint32_t *deg)
++{
++    uint32_t mask = scale_mask(t), i, c = 0;
++    if (mask == 0xFFFu)
++        mask = SCALE_MASK[1];
++    for (i = 0; i < 12u; i++)
++        if ((mask >> i) & 1u)
++            deg[c++] = i;
++    if (!c)
++        deg[c++] = 0;
++    return c;
++}
++
++static void scp_release(track_t *t)
++{
++    uint32_t i;
++    for (i = 0; i < scp.n; i++)
++        trk_note_off(t, scp.note[i]);
++    scp.n = 0;
++}
++
++static void scp_generate(uint32_t c, uint32_t seed)
++{
++    uint32_t i, d = 0, nx;
++    scp.rng = (0x9E3779B9u ^ (seed * 2654435761u)) | 1u;
++    scp.len = (uint8_t)(4u + scp_rand() % 5u);        /* 4..8 chords */
++    for (i = 0; i < scp.len; i++) {
++        scp.deg[i] = (uint8_t)(d % c);
++        scp.sev[i] = (uint8_t)(scp_rand() & 1u);
++        nx = SCP_NEXT[d][scp_rand() % 5u];
++        if (nx % c == d % c)                          /* no chord twice in a row (a small scale folds them) */
++            nx = SCP_NEXT[d][0];
++        d = nx;
++    }
++    scp.c = (uint8_t)c;
++    scp.seed = (uint16_t)seed;
++}
++
++/* the chord at scp.pos: release the old one, start the new */
++static void scp_play(track_t *t)
++{
++    uint32_t deg[12], c = scp_scale(t, deg), k = scp.pos % scp.len, sev, n, i, pick = (uint32_t)song.g[G_DRREV];
++    int32_t root, iv[CHORD_MAX + 1u];
++    uint32_t mask = 0;
++    scp_release(t);
++    if (chord_kit(t))                                 /* a kit has no chords */
++        return;
++    sev = pick == 1u ? 0u : pick == 2u ? 1u : scp.sev[k];
++    root = 36 + (int32_t)((uint32_t)t->p[P_ROOT] + deg[scp.deg[k] % c]) % 12;
++    n = chord_tones(t, sev ? CH_DIA7 : CH_DIA3, &root, iv);
++    scp.root = (uint8_t)((uint32_t)root % 12u);
++    scp.note[0] = (uint8_t)root;                      /* the bass note */
++    for (i = 0; i < n && i + 1u < SCP_NOTES; i++) {
++        scp.note[i + 1u] = (uint8_t)(root + 12 + iv[i]);
++        mask |= 1u << ((uint32_t)iv[i] % 12u);
++    }
++    scp.n = (uint8_t)(i + 1u);
++    scp.mask = (uint16_t)mask;
++    scp.gen++;
++    for (i = 0; i < scp.n; i++)
++        trk_note_on(t, scp.note[i], 90u);
++}
++
++/* every block, from events_block: n samples */
++static void scape_block(uint32_t n)
++{
++    track_t *t = &trk[scp.trk];
++    uint32_t bars = (uint32_t)clamp(song.g[G_SYNC], 0, 3), start = 0, deg[12];
++    if (!song.g[G_MIDI]) {
++        if (scp.on) {
++            scp_release(t);
++            scp.on = 0;
++            scp.gen++;                                /* (the pages redraw) */
++        }
++        return;
++    }
++    if (!scp.on) {                                    /* LOOP just went on: the selected track is its track */
++        scp.on = 1;
++        scp.trk = song.sel;
++        t = &trk[scp.trk];
++        scp.seed = 0xFFFFu;
++        start = 1;
++    }
++    if (start || scp.seed != (uint16_t)song.g[G_DRLVL]) {      /* a new SEED: a new progression, from its first chord */
++        scp_generate(scp_scale(t, deg), (uint32_t)song.g[G_DRLVL]);
++        scp.pos = 0;
++        scp.elapsed = 0;
++        scp_play(t);
++        return;
++    }
++    scp.elapsed += n;
++    if (scp.elapsed >= (1u << bars) * 4u * beat_samples()) {
++        scp.elapsed = 0;
++        scp.pos = (uint8_t)((scp.pos + 1u) % scp.len);
++        scp_play(t);
++    }
++}
+diff -ruN a/firmware/src/seq.c b/firmware/src/seq.c
+--- a/firmware/src/seq.c	2026-12-15 17:47:03.003911255 +0000
++++ b/firmware/src/seq.c	2026-12-15 17:47:03.012555561 +0000
+@@ -1371,6 +1371,8 @@
+     return clk_pos == CLK_START ? 0 : (int32_t)(clk_step >> 2);
+ }
+ 
++#include "scape.c"                                   /* SCL > SCAPE: the self-playing chord loop (scape_block) */
++
+ /* everything that happens between two rendered blocks */
+ static void events_block(uint32_t n)
+ {
+@@ -1483,6 +1485,7 @@
+     chain_tick(clock_mode && chain.running ? midi_seq_preview(&trk[chain.clk], seq_n) : seq_n);
+     for (i = 0; i < NTRK; i++)
+         seq_tick(&trk[i], seq_n);
++    scape_block(n);
+     if (cin_flush)
+         cin_record();
+     if (song.playing)
+diff -ruN a/firmware/src/ui_graph.c b/firmware/src/ui_graph.c
+--- a/firmware/src/ui_graph.c	2026-12-15 17:47:03.004097082 +0000
++++ b/firmware/src/ui_graph.c	2026-12-15 17:47:03.012925221 +0000
+@@ -434,6 +434,7 @@
+                  !on ? T_RAISE : note % 12u == (uint32_t)r % 12u ? T_ACCENT : c, T_SURF);
+     }
+ }
++#include "ui_scape.c"                               /* SCL > SCAPE, SCAPE 2: the chord loop (scape.c) */
+ /* the four sends as faders under their cards: a RAISE slot, the THEME fill from the bottom, a cap */
+ static void graph_fx(const track_t *t, uint16_t c)
+ {
+@@ -1203,6 +1204,8 @@
+             h = (h ^ chord_last[song.sel].note[i]) * 16777619u;
+         h ^= (uint32_t)t->engine * 389u;             /* (MONO and kits follow the sounding engine) */
+     }
++    if (pg->graph == GR_SCAPE || pg->graph == GR_SCAPEK)     /* the chord that sounds (scape.c) */
++        h = (h ^ (scp.root + 131u * scp.mask + 7919u * scp.gen + 104729u * scp.on + 31u * scp.trk)) * 16777619u;
+     if (pg->graph == GR_SONG) {
+         h ^= ui.song_row * 40503u + chain_config.count * 7919u + ui.song_trk * 3571u;
+         h = fnv(h, chain_config.row, sizeof chain_config.row);
+@@ -2289,6 +2292,14 @@
+             cv_oy = 0;
+             graph_chord(t, c);
+             break;
++        case GR_SCAPE:
++            cv_oy = 0;
++            graph_scape(t, c);
++            break;
++        case GR_SCAPEK:
++            cv_oy = 0;
++            graph_scape_keys(t, c);
++            break;
+         case GR_FX:
+             graph_fx(t, c);
+             break;
+diff -ruN a/firmware/src/ui_help.c b/firmware/src/ui_help.c
+--- a/firmware/src/ui_help.c	2026-12-15 17:47:03.004132997 +0000
++++ b/firmware/src/ui_help.c	2026-12-15 17:47:03.012960310 +0000
+@@ -29,6 +29,8 @@
+     {"CHORUS", "[K1-4]ALL TRACKS[FX]FX"},
+     {"SCL", "[K2]SCALE[K3]QUANTIZE[SCL]CHORDS"},
+     {"CHORD", "[K1]CHORD[KEYS]ONE FINGER[SCL]SCL"},
++    {"SCAPE", "[K1]LOOP[K2]BARS[K3]SEED[K4]7THS"},
++    {"SCAPE 2", "[K1]LOOP[K2]BARS[K3]SEED[K4]7THS"},
+     {"EDIT 1", H_EDIT},
+     {"EDIT 2", H_EDIT},
+     {"FILTER", "[K1]LP BP HP[K2]CUTOFF[EDIT]VOICE"},
+diff -ruN a/firmware/src/ui_scape.c b/firmware/src/ui_scape.c
+--- a/firmware/src/ui_scape.c	1970-01-01 00:00:00.000000000 +0000
++++ b/firmware/src/ui_scape.c	2026-12-15 17:47:03.013122605 +0000
+@@ -0,0 +1,72 @@
++/* SPDX-License-Identifier: GPL-3.0-only */
++/* The SCL > SCAPE pages (scape.c): the chord that sounds, and which notes fit over it.
++ *   SCAPE    the bass neck: four strings (G D A E, E1 A1 D2 G2), frets 0..12
++ *   SCAPE 2  the 27 keys as the track plays them now (QNT and the octave included)
++ * A mark: the root ACCENT, a chord tone THEME, another note of the scale MID (small on the neck); nothing: not
++ * in the key. Included by ui_graph.c after graph_chord. */
++
++/* 3 the chord's root, 2 a chord tone, 1 in the scale, 0 neither (pc: 0..11) */
++static uint32_t scp_class(const track_t *t, uint32_t pc)
++{
++    uint32_t rel = (pc + 12u - (uint32_t)t->p[P_ROOT] % 12u) % 12u;
++    if (pc == scp.root)
++        return 3u;
++    if ((scp.mask >> ((pc + 12u - scp.root) % 12u)) & 1u)
++        return 2u;
++    return (scale_mask(t) >> rel) & 1u;
++}
++
++static void scape_title(const char *cap)
++{
++    char b[12];
++    chord_name(b, scp.root, scp.mask);
++    cv_text_on(14, 8, &AF_M, b, T_TEXT, T_SURF);
++    cv_text_r(226, 8 + AF_M.asc - AF_S.asc, &AF_S, cap, T_MID, T_SURF);   /* on the name's baseline */
++}
++
++static void graph_scape(const track_t *t, uint16_t c)
++{
++    static const uint8_t OPEN[4] = {28, 33, 38, 43};          /* E1 A1 D2 G2 */
++    static const char *const SN[4] = {"G", "D", "A", "E"};   /* drawn top down */
++    const track_t *p = &trk[scp.trk];
++    uint32_t s, f, k;
++    (void)t;
++    if (!scp.on || !scp.n) {
++        panel_note("SCAPE LOOP OFF", "[K1] LOOP ON", 0);
++        return;
++    }
++    scape_title("BASS");
++    for (s = 0; s < 4u; s++) {
++        int32_t y = 36 + (int32_t)s * 17;
++        cv_text_on(10, y + 3, &AF_S, SN[s], T_MID, T_SURF);
++        cv_rrect(26, y + 7, 195, 2, 1, T_RAISE, T_SURF);       /* the string */
++        for (f = 0; f < 13u; f++) {
++            int32_t x = 26 + (int32_t)f * 15;
++            k = scp_class(p, (uint32_t)(OPEN[3u - s] + f) % 12u);
++            if (k == 3u)
++                cv_rrect(x + 1, y + 1, 13, 14, 4, T_ACCENT, T_SURF);
++            else if (k == 2u)
++                cv_rrect(x + 1, y + 1, 13, 14, 4, c, T_SURF);
++            else if (k == 1u)
++                cv_rrect(x + 4, y + 5, 7, 6, 3, T_MID, T_SURF);
++        }
++    }
++}
++
++static void graph_scape_keys(const track_t *t, uint16_t c)
++{
++    static const uint8_t BLACK[12] = {0, 1, 0, 1, 0, 0, 1, 0, 1, 0, 1, 0};
++    const track_t *p = &trk[scp.trk];
++    uint32_t i, k;
++    (void)t;
++    if (!scp.on || !scp.n) {
++        panel_note("SCAPE LOOP OFF", "[K1] LOOP ON", 0);
++        return;
++    }
++    scape_title("KEYS");
++    for (i = 0; i < 27u; i++) {
++        k = scp_class(p, kb_map(p, i) % 12u);
++        cv_rrect(13 + (int32_t)i * 8, BLACK[i % 12u] ? 30 : 62, 6, 28, 2,
++                 k == 3u ? T_ACCENT : k == 2u ? c : k == 1u ? T_MID : T_RAISE, T_SURF);
++    }
++}
